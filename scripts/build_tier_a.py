@@ -395,22 +395,24 @@ def build_squircle(thick, bolt_r):
     return solid, mouth, screw_d
 
 
-# Heart and drop: soft outlines with pillowed faces. The tip leans away from the cable side. That side
-# holds a short straight stretch, square to the cable, which is the side the print stands on.
+# Heart and drop: soft outlines with pillowed faces. The drop's tip leans away from the cable side. That
+# side holds a short straight stretch, square to the cable, which is the side the print stands on.
 # Outlines are chains of Bezier curves, clockwise from the top, with the screw at (0, 0).
 SOFT = {
     "heart": {
+        # proportions of the Apple Health heart, mirrored left to right
         "outline": (
-            ((0, 5.0), (0.8, 5.0), (1.3, 8.25), (4.15, 8.25)),
-            ((4.15, 8.25), (6.6, 8.25), (8.0, 6.6), (8.0, 4.6)),
-            ((8.0, 4.6), (8.0, 2.7), (7.38, 1.07), (6.09, -0.71)),
-            ((6.09, -0.71), (5.21, -1.92), (4.33, -3.14), (3.45, -4.35)),  # straight, on the bed
-            ((3.45, -4.35), (2.39, -5.81), (0.8, -7.3), (-0.6, -7.3)),
-            ((-0.6, -7.3), (-1.6, -7.3), (-2.3, -6.51), (-2.9, -5.7)),
-            ((-2.9, -5.7), (-4.6, -3.4), (-8.0, 0.7), (-8.0, 4.5)),
-            ((-8.0, 4.5), (-8.0, 6.6), (-6.6, 8.25), (-4.15, 8.25)),
-            ((-4.15, 8.25), (-1.3, 8.25), (-0.8, 5.0), (0, 5.0)),
+            ((0, 6.0), (0.8, 6.6), (1.8, 8.1), (3.9, 8.1)),
+            ((3.9, 8.1), (6.4, 8.1), (8.2, 6.0), (8.2, 3.2)),
+            ((8.2, 3.2), (8.2, 1.0), (7.0, -1.15), (5.2, -3.0)),
+            ((5.2, -3.0), (3.5, -4.75), (1.2, -7.05), (0, -7.05)),
+            ((0, -7.05), (-1.2, -7.05), (-3.5, -4.75), (-5.2, -3.0)),
+            ((-5.2, -3.0), (-7.0, -1.15), (-8.2, 1.0), (-8.2, 3.2)),
+            ((-8.2, 3.2), (-8.2, 6.0), (-6.4, 8.1), (-3.9, 8.1)),
+            ((-3.9, 8.1), (-1.8, 8.1), (-0.8, 6.6), (0, 6.0)),
         ),
+        "inset": {5.0: 1.2, 7.0: 1.5},
+        "trim": 0.45,
         "cable": (0.80902, -0.58779, 0),  # from the screw out through the mouth
     },
     "drop": {
@@ -453,10 +455,10 @@ def soft_outline(curves, n=72):
     return even
 
 
-def soft_body(outline, thick):
+def soft_body(outline, thick, inset):
     """Loft of the outline, drawn in towards both faces so that the edges are full and round."""
     n = len(outline)
-    inset, mid = SOFT_INSET[thick], thick / 2.0
+    mid = thick / 2.0
     normals, limit = [], []
     for i in range(n):
         (x0, y0), (x1, y1), (x2, y2) = outline[i - 1], outline[i], outline[(i + 1) % n]
@@ -489,10 +491,10 @@ def soft_body(outline, thick):
 def build_soft(style, thick, bolt_r):
     spec = SOFT[style]
     outline = soft_outline(spec["outline"])
-    solid = soft_body(outline, thick)
+    solid = soft_body(outline, thick, spec.get("inset", SOFT_INSET)[thick])
     out, up = unit(spec["cable"]), App.Vector(0, 0, 1)
     cross = App.Vector(0, 0, -thick / 2.0)
-    face = max(x * out.x + y * out.y for x, y in outline) - SOFT_TRIM
+    face = max(x * out.x + y * out.y for x, y in outline) - spec.get("trim", SOFT_TRIM)
     waste = Part.makeBox(40, 40, 40, App.Vector(-20, -20, 0))
     waste.Placement = App.Placement(cross + out * face, App.Rotation(up, out))
     solid = solid.cut(waste)
