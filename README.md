@@ -10,7 +10,7 @@
 - **square** - a square
 - **heart** - a classic heart
 - **hex** - a six-sided nut-like shape
-- **bean** - a horizontal oval
+- **bean** - a pinto bean, printed lying on its flat side
 - **drop** - a teardrop with a blunt tip
 - **squircle** - a rounded square with a slight tilt
 
@@ -26,14 +26,16 @@ Every `mon-cheri` should fit typical brake and shifter cables of all sorts.
 
 | Style  | tri      | ball     | barrel   | heart    | square   | hex      | bean     | drop     | squircle |
 |--------|----------|----------|----------|----------|----------|----------|----------|----------|----------|
-| **M3** | 4 mm     | 5 mm     | 5 mm     | 4 mm     | 4 mm     | 4 mm     | 5 mm     | 4 mm     | 4 mm     |
-| **M4** | 5 - 6 mm | 3.5-4 mm | 3.5-4 mm | 5 - 6 mm | 5 - 6 mm | 5 - 6 mm | 3.5-4 mm | 5 - 6 mm | 5 - 6 mm |
+| **M3** | 4 mm     | 5 mm     | 5 mm     | 4 mm     | 4 mm     | 4 mm     | 4 mm     | 4 mm     | 4 mm     |
+| **M4** | 5 - 6 mm | 3.5-4 mm | 3.5-4 mm | 5 - 6 mm | 5 - 6 mm | 5 - 6 mm | 4 mm     | 5 - 6 mm | 5 - 6 mm |
 
 
 ## Instructions
 1. You'll need a short grub (headless) screw
 1. Print in a tough, outdoor-friendly filament like PETG
    1. Use at least 2 perimeters. They're so small infill doesn't make much of a difference.
+   1. Keep the STLs the way they load. They are turned so the layers run along the screw, because tightening it pulls the crimp apart in that direction.
+   1. Add a brim for `ball` and `barrel`. They're round, so they barely touch the bed.
 1. Use a poker to bore out the cable hole to clear any stringing
 1. Thread in the grub screw - keep it straight!
 1. Place it on the end of a cleanly cut cable
@@ -47,6 +49,8 @@ Every `mon-cheri` should fit typical brake and shifter cables of all sorts.
 This project is created using FreeCAD -  a free and open source program. Design source files are available and accessible in this repository.
 
 You can make adjustments to most parameters that drive the model, and so long as they're reasonable it should not break! This can be useful if your grub screws are a tight or loose fit, or if you'd like to create a larger size.
+
+After exporting new STLs, run `python3 scripts/orient_for_print.py` to turn them into their print orientation. It needs numpy.
 
 If you think your contribution would benefit others, feel free to open a pull request.
 

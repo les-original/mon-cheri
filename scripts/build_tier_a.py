@@ -40,8 +40,6 @@ KEEP = {
     "barrel-m4": 240.469,
     "square-m3": 653.160,
     "square-m4": 899.363,
-    "heart-m3": None,
-    "heart-m4": None,
 }
 
 
@@ -107,27 +105,6 @@ def cable_circles_at_zmid(solid, zmid):
             continue
         circles.append(e)
     return circles
-
-
-def lip_fillet_drop(solid, cable_center, bolt_r, zmid):
-    """Drop: screw lip; cable mouth is a partial arc so skip cable torus (avoids bad fillets)."""
-    screw_e = []
-    for e in solid.Edges:
-        c = curve_of(e)
-        if c is None or type(c).__name__ != "Circle":
-            continue
-        cc = c.Center
-        if abs(c.Radius - bolt_r) < 0.06 and abs(cc.x) < 0.2 and abs(cc.y) < 0.2:
-            if abs(cc.z) < 0.15 and abs(e.Length - 2 * math.pi * bolt_r) < 0.15:
-                screw_e.append(e)
-    if len(screw_e) != 1:
-        raise RuntimeError(f"drop screw lip edges {len(screw_e)}")
-    solid = solid.makeFillet(LIP_R, screw_e)
-    try:
-        solid = solid.removeSplitter()
-    except Exception:
-        pass
-    return solid
 
 
 def lip_fillet_by_center(solid, cable_center, screw_center, bolt_r, zmid, mouth_x_min=0.0):
@@ -240,7 +217,6 @@ def side_top_pinch(
     mouth_override=None,
     inward_override=None,
     already_filleted=False,
-    drop_cable_lip=False,
 ):
     """Square-style: cable into +X side face, screw down through top center."""
     if not already_filleted:
@@ -285,13 +261,8 @@ def side_top_pinch(
         )
     )
     if verify:
-        if drop_cable_lip:
-            solid = lip_fillet_drop(solid, mouth, bolt_r, zmid)
-        else:
-            solid = lip_fillet(solid, bolt_r, zmid, outward)
-        verify_cable_mouth(solid, zmid, outward, mouth, center_tol=0.35 if drop_cable_lip else 0.3)
-    elif mouth_override is not None and already_filleted:
-        solid = lip_fillet_drop(solid, mouth, bolt_r, zmid)
+        solid = lip_fillet(solid, bolt_r, zmid, outward)
+        verify_cable_mouth(solid, zmid, outward, mouth)
     else:
         solid = lip_fillet_by_center(
             solid,
@@ -302,39 +273,6 @@ def side_top_pinch(
             mouth_x_min=mouth.x - 1.5,
         )
     return solid, mouth, screw_depth
-
-
-def barrel_pinch(solid, thick, bolt_r, surface_x, surface_y=0.0):
-    """Bean / curved +X entry — no flat-face mouth verify."""
-    solid = outer_fillet(solid, thick)
-    zmid = -thick / 2.0
-    screw_depth = thick - 1.0
-    cable_center = App.Vector(surface_x, surface_y, zmid)
-    dist = abs(surface_x)
-    cable_depth = dist + bolt_r + 0.45
-    if cable_depth + CONE_H > 2 * dist - 1.0:
-        raise RuntimeError("cable breaks out (barrel pinch)")
-    start = cable_center - App.Vector(1, 0, 0) * 0.25
-    solid = solid.cut(Part.makeCylinder(CABLE_R, cable_depth + 0.25, start, App.Vector(-1, 0, 0)))
-    cone_at = cable_center + App.Vector(-1, 0, 0) * cable_depth
-    solid = solid.cut(Part.makeCone(CABLE_R, 0.0, CONE_H, cone_at, App.Vector(-1, 0, 0)))
-    solid = solid.cut(
-        Part.makeCylinder(
-            bolt_r,
-            screw_depth + 0.25,
-            App.Vector(0, 0, 0.25),
-            App.Vector(0, 0, -1),
-        )
-    )
-    solid = lip_fillet_by_center(
-        solid,
-        cable_center,
-        App.Vector(0, 0, 0),
-        bolt_r,
-        zmid,
-        mouth_x_min=surface_x - 1.5,
-    )
-    return solid, cable_center, screw_depth
 
 
 def verify_cable_mouth(solid, zmid, outward, mouth, center_tol=0.3):
@@ -432,195 +370,6 @@ def squircle_wire(size=12.0, corner_r=3.0, tilt_deg=8.0):
     return wire
 
 
-def bean_wire(rx=7.0, ry=4.5):
-    return Part.Ellipse(App.Vector(0, 0, 0), rx, ry).toShape()
-
-
-# Main teardrop bulge radius (plan); shoulder blends are tangent arcs of DROP_SHOULDER_R.
-DROP_MAIN_R = 6.0
-DROP_SHOULDER_R = 3.0
-DROP_TIP_R = 2.0
-DROP_TIP_Y = -5.0
-DROP_TIP_SPREAD = 0.45
-
-
-def _shoulder_fillet_center(R, sr, V, d, side):
-    """Center of a sr fillet tangent to main circle (R) and the side line through V."""
-    d = unit(d)
-    target = R - sr
-    best = None
-    for i in range(3600):
-        ang = math.radians(i / 10.0)
-        C = App.Vector(target * math.cos(ang), target * math.sin(ang), 0)
-        if C.y < 0.3:
-            continue
-        if side == "right" and C.x > V.x - 0.2:
-            continue
-        if side == "left" and C.x < V.x + 0.2:
-            continue
-        w = C - V
-        perp = w - d * (w.dot(d))
-        dd = abs(perp.Length - sr)
-        if best is None or dd < best[0]:
-            best = (dd, C)
-    if best is None or best[0] > 0.02:
-        raise RuntimeError(f"drop shoulder fillet failed ({side})")
-    return best[1]
-
-
-def _shoulder_fillet_points(R, sr, V, d, side):
-    C = _shoulder_fillet_center(R, sr, V, d, side)
-    Pc = unit(C) * R
-    d = unit(d)
-    w = C - V
-    t = w.dot(d)
-    h = (w - d * t).Length
-    off = math.sqrt(max(0.0, sr * sr - h * h))
-    Pl = V + d * max(0.0, t - off)
-    return Pc, Pl, C
-
-
-def _fillet_arc(center, radius, p_from, p_to):
-    circ = Part.Circle(center, App.Vector(0, 0, 1), radius)
-    a1 = math.atan2(p_from.y - center.y, p_from.x - center.x)
-    a2 = math.atan2(p_to.y - center.y, p_to.x - center.x)
-    return Part.ArcOfCircle(circ, a1, a2).toShape()
-
-
-def drop_pick_left_cable_face(solid, zmid, inset=MOUTH_INSET):
-    """Left blunt planar side face after outer fillet; axis normal to face, mouth inset for lip."""
-    inward_hint = drop_left_face_inward()
-    candidates = []
-    for face in solid.Faces:
-        if type(face.Surface).__name__ != "Plane":
-            continue
-        n = face.normalAt(0.5, 0.5)
-        if abs(n.z) > 0.08:
-            continue
-        inward = unit(App.Vector(-n.x, -n.y, -n.z))
-        if inward.dot(inward_hint) < 0.98:
-            continue
-        c = face.CenterOfMass
-        if c.x > -1.0 or c.y > -0.5:
-            continue
-        if face.Area < 12.0:
-            continue
-        candidates.append((face.Area, face, inward))
-    if not candidates:
-        raise RuntimeError("no drop left planar face for cable")
-    candidates.sort(key=lambda t: -t[0])
-    face, inward = candidates[0][1], candidates[0][2]
-    outward = inward * -1
-    _, _, face_mid = drop_left_face_geometry()
-    r = DROP_MAIN_R
-    sr = DROP_SHOULDER_R
-    tip_r = DROP_TIP_R
-    tip_y = DROP_TIP_Y
-    t_side = DROP_TIP_SPREAD
-    tl = -math.pi / 2 - t_side
-    pl = App.Vector(tip_r * math.cos(tl), tip_y + tip_r * math.sin(tl), 0)
-    Vl = App.Vector(-r, 0, 0)
-    _, Pll, _ = _shoulder_fillet_points(r, sr, Vl, pl - Vl, "left")
-    edge_to_tip = unit(pl - Pll)
-    probe = App.Vector(face_mid.x, face_mid.y, zmid) - edge_to_tip * 1.35
-    dist, pts, _ = face.distToShape(Part.Vertex(probe))
-    if not pts:
-        probe = App.Vector(face.CenterOfMass.x, face.CenterOfMass.y, zmid)
-        dist, pts, _ = face.distToShape(Part.Vertex(probe))
-    if not pts:
-        raise RuntimeError("cannot anchor cable mouth on drop left face")
-    outer = App.Vector(pts[0][0])
-    if abs(outer.z - zmid) > 0.15:
-        outer.z = zmid
-        dist, pts, _ = face.distToShape(Part.Vertex(outer))
-        if pts:
-            outer = App.Vector(pts[0][0])
-    mouth = outer + inward * inset
-    mouth.z = zmid
-    u = inward.cross(App.Vector(0, 0, 1))
-    if u.Length < 0.1:
-        u = App.Vector(0, 0, 1)
-    else:
-        u = unit(u)
-    v = unit(inward.cross(u))
-    for ang in (0, 45, 90, 135, 180, 225, 270, 315):
-        t = math.radians(ang)
-        rim = mouth + u * (CABLE_R * math.cos(t)) + v * (CABLE_R * math.sin(t))
-        d, _, _ = face.distToShape(Part.Vertex(rim))
-        if d > 0.22:
-            raise RuntimeError(f"drop cable circle clips face edge (d={d:.3f})")
-    return mouth, inward, outer
-
-
-def drop_left_face_geometry():
-    """Blunt left side face: inward normal and a plan point on the face mid-height."""
-    r = DROP_MAIN_R
-    sr = DROP_SHOULDER_R
-    tip_r = DROP_TIP_R
-    tip_y = DROP_TIP_Y
-    t_side = DROP_TIP_SPREAD
-    tl = -math.pi / 2 - t_side
-    pl = App.Vector(tip_r * math.cos(tl), tip_y + tip_r * math.sin(tl), 0)
-    Vl = App.Vector(-r, 0, 0)
-    _, Pll, _ = _shoulder_fillet_points(r, sr, Vl, pl - Vl, "left")
-    d = unit(pl - Pll)
-    inward = unit(App.Vector(-d.y, d.x, 0))
-    outward = inward * -1
-    face_mid = (Pll + pl) * 0.5
-    return inward, outward, face_mid
-
-
-def drop_left_face_inward():
-    """Inward normal for the blunt left side face (Pll→tip), plan view."""
-    inward, _, _ = drop_left_face_geometry()
-    return inward
-
-
-def drop_left_mouth_on_solid(solid, zmid, inward=None, inset=MOUTH_INSET):
-    """Cable mouth on measured left planar face (not profile estimate)."""
-    mouth, inward, _outer = drop_pick_left_cable_face(solid, zmid, inset)
-    probe = mouth + inward * (CABLE_R + 0.05)
-    if not solid.isInside(probe, 1e-4, True):
-        raise RuntimeError("drop left cable mouth not inside solid")
-    return mouth
-
-
-def drop_wire():
-    """Teardrop: dome on +Y, blunt tip on -Y; cable on left flat; round shoulder fillets."""
-    r = DROP_MAIN_R
-    sr = DROP_SHOULDER_R
-    tip_r = DROP_TIP_R
-    tip_y = DROP_TIP_Y
-    t_side = DROP_TIP_SPREAD
-    tr = -math.pi / 2 + t_side
-    tl = -math.pi / 2 - t_side
-    pr = App.Vector(tip_r * math.cos(tr), tip_y + tip_r * math.sin(tr), 0)
-    pl = App.Vector(tip_r * math.cos(tl), tip_y + tip_r * math.sin(tl), 0)
-    Vr = App.Vector(r, 0, 0)
-    Vl = App.Vector(-r, 0, 0)
-    Pcr, Plr, Cr = _shoulder_fillet_points(r, sr, Vr, pr - Vr, "right")
-    Pcl, Pll, Cl = _shoulder_fillet_points(r, sr, Vl, pl - Vl, "left")
-    dome = Part.ArcOfCircle(
-        Part.Circle(App.Vector(0, 0, 0), App.Vector(0, 0, 1), r),
-        math.atan2(Pcr.y, Pcr.x),
-        math.atan2(Pcl.y, Pcl.x),
-    ).toShape()
-    right = Part.LineSegment(pr, Plr).toShape()
-    left = Part.LineSegment(Pll, pl).toShape()
-    tip = Part.ArcOfCircle(
-        Part.Circle(App.Vector(0, tip_y, 0), App.Vector(0, 0, 1), tip_r), tl, tr
-    ).toShape()
-    arc_r = _fillet_arc(Cr, sr, Plr, Pcr)
-    arc_l = _fillet_arc(Cl, sr, Pcl, Pll)
-    wire = Part.Wire([right, arc_r, dome, arc_l, left, tip])
-    if not wire.isClosed():
-        raise RuntimeError("drop outline not closed")
-    face = Part.Face(wire)
-    if not face.isValid():
-        raise RuntimeError("drop profile face invalid")
-    return wire
-
-
 def extrude_profile(wire, thick):
     face = Part.Face(wire)
     if not face.isValid():
@@ -646,34 +395,263 @@ def build_squircle(thick, bolt_r):
     return solid, mouth, screw_d
 
 
-def build_drop(thick, bolt_r):
-    wire = drop_wire()
-    solid = extrude_profile(wire, thick)
-    solid = outer_fillet(solid, thick)
-    zmid = -thick / 2.0
-    mouth, inward, _outer = drop_pick_left_cable_face(solid, zmid)
-    return side_top_pinch(
-        solid,
-        thick,
-        bolt_r,
-        verify=True,
-        drop_cable_lip=True,
-        mouth_override=mouth,
-        inward_override=inward,
-        already_filleted=True,
+# Heart and drop: soft outlines with pillowed faces. The drop's tip leans away from the cable side. That
+# side holds a short straight stretch, square to the cable, which is the side the print stands on.
+# Outlines are chains of Bezier curves, clockwise from the top, with the screw at (0, 0).
+SOFT = {
+    "heart": {
+        # proportions of the Apple Health heart, mirrored left to right
+        "outline": (
+            ((0, 6.0), (0.8, 6.6), (1.8, 8.1), (3.9, 8.1)),
+            ((3.9, 8.1), (6.4, 8.1), (8.2, 6.0), (8.2, 3.2)),
+            ((8.2, 3.2), (8.2, 1.0), (7.0, -1.15), (5.2, -3.0)),
+            ((5.2, -3.0), (3.5, -4.75), (1.2, -7.05), (0, -7.05)),
+            ((0, -7.05), (-1.2, -7.05), (-3.5, -4.75), (-5.2, -3.0)),
+            ((-5.2, -3.0), (-7.0, -1.15), (-8.2, 1.0), (-8.2, 3.2)),
+            ((-8.2, 3.2), (-8.2, 6.0), (-6.4, 8.1), (-3.9, 8.1)),
+            ((-3.9, 8.1), (-1.8, 8.1), (-0.8, 6.6), (0, 6.0)),
+        ),
+        "inset": {5.0: 1.2, 7.0: 1.5},
+        "trim": 0.45,
+        "cable": (0.80902, -0.58779, 0),  # from the screw out through the mouth
+    },
+    "drop": {
+        "outline": (
+            ((0, 6.0), (3.6, 6.0), (6.1, 3.6), (6.1, 0.5)),
+            ((6.1, 0.5), (6.1, -2.5), (3.9, -4.2), (2.8, -5.8)),
+            ((2.8, -5.8), (2.25, -6.6), (1.55, -7.4), (0.6, -7.4)),
+            ((0.6, -7.4), (-0.7, -7.4), (-2.35, -6.03), (-3.31, -4.75)),
+            ((-3.31, -4.75), (-3.95, -3.9), (-4.59, -3.04), (-5.23, -2.19)),  # straight, on the bed
+            ((-5.23, -2.19), (-5.77, -1.47), (-6.1, -0.7), (-6.1, 0.5)),
+            ((-6.1, 0.5), (-6.1, 3.6), (-3.6, 6.0), (0, 6.0)),
+        ),
+        "cable": (-0.79836, -0.60218, 0),
+    },
+}
+SOFT_TRIM = 0.25  # shaved off the straight stretch to make a true flat
+SOFT_INSET = {5.0: 1.7, 7.0: 2.1}  # how far the outline draws in at the faces, by thickness
+SOFT_POWER = 3.0  # side profile: 2 is an ellipse, higher is boxier
+
+
+def soft_outline(curves, n=72):
+    """Evenly spaced points around a closed chain of Bezier curves."""
+    pts = []
+    for a, b, c, d in curves:
+        for i in range(200):
+            t = i / 200.0
+            w = ((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t**3)
+            pts.append(tuple(sum(k * p[m] for k, p in zip(w, (a, b, c, d))) for m in (0, 1)))
+    pts.append(pts[0])
+    run = [0.0]
+    for p, q in zip(pts, pts[1:]):
+        run.append(run[-1] + math.hypot(q[0] - p[0], q[1] - p[1]))
+    even, k = [], 0
+    for i in range(n):
+        target = run[-1] * i / n
+        while run[k + 1] < target:
+            k += 1
+        t = (target - run[k]) / (run[k + 1] - run[k])
+        even.append(tuple(pts[k][m] + t * (pts[k + 1][m] - pts[k][m]) for m in (0, 1)))
+    return even
+
+
+def soft_body(outline, thick, inset):
+    """Loft of the outline, drawn in towards both faces so that the edges are full and round."""
+    n = len(outline)
+    mid = thick / 2.0
+    normals, limit = [], []
+    for i in range(n):
+        (x0, y0), (x1, y1), (x2, y2) = outline[i - 1], outline[i], outline[(i + 1) % n]
+        tx, ty = x2 - x0, y2 - y0
+        size = math.hypot(tx, ty)
+        normals.append((ty / size, -tx / size))  # inwards, the outline runs clockwise
+        turn = (x1 - x0) * (y2 - y1) - (y1 - y0) * (x2 - x1)
+        bend = -2 * turn / (math.hypot(x1 - x0, y1 - y0) * math.hypot(x2 - x1, y2 - y1) * size)
+        # draw in less at tight corners, so the outline never folds over itself
+        limit.append(1 / math.sqrt(1 + (max(0.0, bend) * inset / 0.6) ** 2))
+    for _ in range(20):
+        limit = [(limit[i - 1] + 2 * limit[i] + limit[(i + 1) % n]) / 4 for i in range(n)]
+    levels = []
+    for deg in (90, 78, 66, 53, 39, 22, 0, -22, -39, -53, -66, -78, -90):
+        p = math.radians(abs(deg))
+        z = mid * math.sin(p) ** (2 / SOFT_POWER) * (1 if deg >= 0 else -1) - mid
+        levels.append((z, 1 - math.cos(p) ** (2 / SOFT_POWER)))
+    wires = []
+    for z, d in levels:
+        pts = [
+            App.Vector(x + nx * inset * d * k, y + ny * inset * d * k, z)
+            for (x, y), (nx, ny), k in zip(outline, normals, limit)
+        ]
+        c = Part.BSplineCurve()
+        c.interpolate(Points=pts, PeriodicFlag=True, Parameters=[i / n for i in range(n + 1)])
+        wires.append(Part.Wire([c.toShape()]))
+    return Part.makeLoft(wires, True, False)
+
+
+def build_soft(style, thick, bolt_r):
+    spec = SOFT[style]
+    outline = soft_outline(spec["outline"])
+    solid = soft_body(outline, thick, spec.get("inset", SOFT_INSET)[thick])
+    out, up = unit(spec["cable"]), App.Vector(0, 0, 1)
+    cross = App.Vector(0, 0, -thick / 2.0)
+    face = max(x * out.x + y * out.y for x, y in outline) - spec.get("trim", SOFT_TRIM)
+    waste = Part.makeBox(40, 40, 40, App.Vector(-20, -20, 0))
+    waste.Placement = App.Placement(cross + out * face, App.Rotation(up, out))
+    solid = solid.cut(waste)
+    blind = bolt_r + 0.45
+    solid = solid.cut(Part.makeCylinder(CABLE_R, 20.0 + blind, cross + out * 20.0, out * -1))
+    solid = solid.cut(Part.makeCone(CABLE_R, 0.0, CONE_H, cross - out * blind, out * -1))
+    solid = solid.cut(Part.makeCylinder(bolt_r, thick - 1.0 + 5.0, up * 5.0, up * -1))
+    solid = solid.makeFillet(
+        LIP_R, hole_mouth_edges(solid, CABLE_R, out) + hole_mouth_edges(solid, bolt_r, up)
     )
+    return solid, cross + out * face, thick - 1.0
+
+
+def build_heart(thick, bolt_r):
+    return build_soft("heart", thick, bolt_r)
+
+
+def build_drop(thick, bolt_r):
+    return build_soft("drop", thick, bolt_r)
+
+
+# Pinto bean. Seen along Y it is a kidney outline; the screw enters its convex back (+Z), the
+# cable enters one end (+X). -Y is a flat to print on, so layers run along the screw, not across it.
+BEAN_LENGTH = 14.0
+BEAN_THICK = {1.45: 7.0, 1.9: 8.0}  # along Y, by screw hole radius
+BEAN_HALF_WIDTH = 4.4  # along Z, before the ends droop
+BEAN_DROOP = 0.8  # how far the ends curl down
+BEAN_EYE = 0.8  # depth of the hollow on the belly
+BEAN_EYE_W = 2.6
+BEAN_TAPER = 0.09  # cable end slimmer than the blind end
+BEAN_FLAT = 0.64  # flat size relative to the widest section
+BEAN_WIDEST_Y = -0.4
+BEAN_BORE_Z = -0.2  # hole crossing, leaves room for a 4 mm grub screw above the cable
+BEAN_SCREW_PAST = 1.5  # screw hole depth past the bore axis
+
+
+def bean_body(thick):
+    """Smooth loft of kidney sections stacked along Y, from the print flat to the crown."""
+    n = 36
+    a = BEAN_LENGTH / 2.0
+    outline = []
+    for i in range(n):
+        t = 2 * math.pi * (i + 0.5) / n
+        x, s = a * math.cos(t), math.sin(t)
+        u = x / a
+        z = BEAN_HALF_WIDTH * (1 - BEAN_TAPER * u) * s - BEAN_DROOP * u * u
+        if s < 0:
+            z += BEAN_EYE * math.exp(-((x / BEAN_EYE_W) ** 2)) * min(1.0, -1.5 * s)
+        outline.append((x, z))
+
+    # (y, section size, spine length), all relative to the widest section
+    levels = []
+    rise = BEAN_WIDEST_Y + thick / 2.0
+    for t in (0, 0.2, 0.42, 0.68, 1):  # leaves the bed at about 45 degrees
+        levels.append((-thick / 2.0 + t * rise, BEAN_FLAT + (1 - BEAN_FLAT) * (1 - (1 - t) ** 2), 1.0))
+    for deg in (18, 34, 49, 62, 73, 82, 87):  # domed crown
+        p = math.radians(deg)
+        size = math.cos(p) ** (2 / 2.3)
+        y = BEAN_WIDEST_Y + (thick / 2.0 - BEAN_WIDEST_Y) * math.sin(p) ** (2 / 2.3)
+        levels.append((y, size, size**0.6))
+
+    def spine_z(x):
+        return 0.15 - BEAN_DROOP * (x / a) ** 2
+
+    wires = []
+    for y, size, spine in levels:
+        pts = []
+        for x, z in outline:
+            sx = 0.55 * x
+            pts.append(
+                App.Vector(
+                    sx * spine + (x - sx) * size,
+                    y,
+                    spine_z(sx * spine) + (z - spine_z(sx)) * size,
+                )
+            )
+        c = Part.BSplineCurve()
+        c.interpolate(Points=pts, PeriodicFlag=True, Parameters=[i / n for i in range(n + 1)])
+        wires.append(Part.Wire([c.toShape()]))
+    return Part.makeLoft(wires, True, False)
+
+
+def hole_mouth_edges(solid, radius, axis):
+    """Outermost edges of a hole along +axis. On a curved skin they are not circles."""
+    found = []
+    for face in solid.Faces:
+        surf = face.Surface
+        if type(surf).__name__ != "Cylinder" or abs(surf.Radius - radius) > 0.01:
+            continue
+        if abs(surf.Axis.dot(axis)) < 0.999:
+            continue
+        for e in face.Edges:
+            if type(curve_of(e)).__name__ != "Line":
+                found.append((e.CenterOfMass.dot(axis), e))
+    if not found:
+        raise RuntimeError(f"no hole mouth r={radius}")
+    far = max(d for d, _ in found)
+    return [e for d, e in found if d > far - 0.3]
 
 
 def build_bean(thick, bolt_r):
-    edge = bean_wire(7.0, 4.5)
-    wire = Part.Wire([edge])
-    solid = extrude_profile(wire, thick)
-    return barrel_pinch(solid, thick, bolt_r, 7.0, 0.0)
+    # keep the holes crossing where the other shapes have them
+    zmid = -thick / 2.0
+    solid = bean_body(BEAN_THICK[bolt_r])
+    solid.translate(App.Vector(0, 0, zmid - BEAN_BORE_Z))
+    ex, ez = App.Vector(1, 0, 0), App.Vector(0, 0, 1)
+    cross = App.Vector(0, 0, zmid)
+    blind = bolt_r + 0.45
+    # both cutters start well outside the body so the mouths are open
+    solid = solid.cut(Part.makeCylinder(CABLE_R, BEAN_LENGTH + blind, cross + ex * BEAN_LENGTH, ex * -1))
+    solid = solid.cut(Part.makeCone(CABLE_R, 0.0, CONE_H, cross - ex * blind, ex * -1))
+    solid = solid.cut(Part.makeCylinder(bolt_r, 12.0 + BEAN_SCREW_PAST, cross + ez * 12.0, ez * -1))
+    solid = solid.makeFillet(
+        LIP_R, hole_mouth_edges(solid, CABLE_R, ex) + hole_mouth_edges(solid, bolt_r, ez)
+    )
+    return solid, App.Vector(BEAN_LENGTH / 2.0, 0, zmid), BEAN_SCREW_PAST - zmid
+
+
+def check_open_holes(solid, style, bolt_r, cross):
+    if len(solid.Solids) != 1 or not solid.isValid():
+        raise RuntimeError(f"{style} is not one valid solid")
+    cable = unit(SOFT[style]["cable"] if style in SOFT else (1, 0, 0))
+    rods = (
+        (CABLE_R - 0.005, cable),
+        (bolt_r - 0.005, App.Vector(0, 0, 1)),
+    )
+    for radius, axis in rods:
+        rod = Part.makeCylinder(radius, 20.0, cross, axis)
+        if solid.common(rod).Volume > 1e-4:
+            raise RuntimeError(f"{style} hole r={radius} is blocked")
+
+
+def print_pose(shape, style):
+    """Shape as exported to STL. The bean lies on its flat; the rest keep their pose."""
+    if style != "bean":
+        return shape
+    shape = shape.copy()
+    shape.rotate(shape.BoundBox.Center, App.Vector(1, 0, 0), 90)
+    shape.translate(App.Vector(0, 0, -shape.BoundBox.ZMin))
+    return shape
+
+
+def clean_mesh(shape, name):
+    """Finest mesh that passes the topology check (curved lips can self-intersect at some settings)."""
+    for linear, angular in ((0.008, 0.12), (0.01, 0.2), (0.015, 0.2), (0.02, 0.25), (0.012, 0.3), (0.005, 0.1)):
+        mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=linear, AngularDeflection=angular)
+        try:
+            mesh_topology_check(mesh, name)
+            return mesh
+        except RuntimeError as e:
+            error = e
+            log("mesh retry", linear, angular, e)
+    raise error
 
 
 def mesh_check(solid, name):
-    mesh = MeshPart.meshFromShape(Shape=solid, LinearDeflection=0.008, AngularDeflection=0.12)
-    mesh_topology_check(mesh, name)
+    mesh = clean_mesh(solid, name)
     bb = mesh.BoundBox
     log(name, "mesh", f"{bb.XLength:.2f}x{bb.YLength:.2f}x{bb.ZLength:.2f}", "ymin", round(bb.YMin, 3))
     return mesh
@@ -683,9 +661,7 @@ def check_solid(solid, thick, bolt_r, mouth, screw_depth, pinch):
     if len(solid.Solids) != 1:
         raise RuntimeError("not one solid")
     zmid = -thick / 2.0
-    if pinch == "drop":
-        inward_xy = drop_left_face_inward()
-    elif mouth.Length > 1e-6:
+    if mouth.Length > 1e-6:
         inward_xy = App.Vector(-mouth.x, -mouth.y, 0)
         if inward_xy.Length > 1e-6:
             inward_xy.normalize()
@@ -709,12 +685,14 @@ def check_solid(solid, thick, bolt_r, mouth, screw_depth, pinch):
 BUILDERS = {
     "hex": build_hex,
     "bean": build_bean,
+    "heart": build_heart,
     "drop": build_drop,
     "squircle": build_squircle,
 }
 
 PLACEMENTS = {
     "hex": ((66, 8, 0), (66, 8, 17)),
+    "heart": ((30, 8, 0), (30, 8, 17)),
     "drop": ((82, 8, 0), (82, 8, 17)),
     "squircle": ((98, 8, 0), (98, 8, 17)),
     "bean": ((18, 22, 0), (18, 22, 17)),
@@ -726,7 +704,10 @@ try:
         for suffix, thick, bolt_r in (("m3", 5.0, 1.45), ("m4", 7.0, 1.9)):
             log("build", style, suffix)
             solid, cable_c, screw_d = fn(thick, bolt_r)
-            check_solid(solid, thick, bolt_r, cable_c, screw_d, style)
+            if style == "bean" or style in SOFT:
+                check_open_holes(solid, style, bolt_r, App.Vector(0, 0, -thick / 2.0))
+            else:
+                check_solid(solid, thick, bolt_r, cable_c, screw_d, style)
             mesh_check(solid, f"{style}-{suffix}")
             shapes[f"{style}-{suffix}"] = solid
 except Exception:
@@ -819,7 +800,7 @@ if sheet:
 
 for name in protected:
     obj = doc.getObject(name)
-    if obj and not obj.Name.startswith(("Hex", "Bean", "Drop", "Squircle")):
+    if obj and not obj.Name.startswith(("Heart", "Hex", "Bean", "Drop", "Squircle")):
         try:
             obj.purgeTouched()
         except Exception:
@@ -838,7 +819,7 @@ for style in BUILDERS:
     for suffix in ("m3", "m4"):
         name = f"mon-cheri-{style}-{suffix}.stl"
         feat = doc.getObject(f"{style.capitalize()}Shape_{suffix}")
-        mesh = MeshPart.meshFromShape(Shape=feat.Shape, LinearDeflection=0.008, AngularDeflection=0.12)
+        mesh = clean_mesh(print_pose(feat.Shape, style), f"{style}-{suffix}")
         mesh.write(f"{REPO}/{name}")
         log("wrote", name)
 
