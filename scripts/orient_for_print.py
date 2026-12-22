@@ -2,7 +2,7 @@
 """Turn the exported STLs into their print orientation.
 
     python3 scripts/orient_for_print.py            # every shape listed below
-    python3 scripts/orient_for_print.py bean hex   # only these shapes
+    python3 scripts/orient_for_print.py heart hex  # only these shapes
     python3 scripts/orient_for_print.py --check    # change nothing, fail if one is not oriented
 
 Run it after exporting STLs from FreeCAD or scripts/build_tier_a.py. It only
@@ -33,6 +33,7 @@ MIN_WALL = 10.0  # mm2 of hole wall needed to accept a hole (real ones have 20 o
 #   "back"  the side opposite the cable hole, so the cable hole opens upwards
 #   "mouth" the side with the cable hole, where that is the only flat side
 #   "flat"  the large flat face; the screw is already parallel to it
+# bean is left out on purpose: it is exported in its print orientation.
 SHAPES = {
     "tri": ((-0.79687, -0.60414, 0), (-1, 0, 0), "flat"),
     "ball": ((0, 0, -1), (1, 0, 0), "mouth"),
@@ -40,7 +41,6 @@ SHAPES = {
     "square": ((0, 0, 1), (1, 0, 0), "back"),
     "heart": ((0, 0, 1), (0.80902, -0.58779, 0), "mouth"),
     "hex": ((0, 0, 1), (1, 0, 0), "back"),
-    "bean": ((0, 0, 1), (1, 0, 0), "back"),
     "drop": ((0, 0, 1), (-0.79836, -0.60218, 0), "mouth"),
     "squircle": ((0, 0, 1), (1, 0, 0), "back"),
 }

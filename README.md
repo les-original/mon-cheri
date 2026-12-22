@@ -34,8 +34,8 @@ Every `mon-cheri` should fit typical brake and shifter cables of all sorts.
 1. You'll need a short grub (headless) screw
 1. Print in a tough, outdoor-friendly filament like PETG
    1. Use at least 2 perimeters. They're so small infill doesn't make much of a difference.
-   1. Keep the STLs the way they load. They are turned so the layers run along the screw, because tightening it pulls the crimp apart in that direction. The `bean` isn't turned yet: stand it on the end opposite the cable hole.
-   1. Add a brim for `ball`, `barrel` and `bean`. They're round, so they barely touch the bed.
+   1. Keep the STLs the way they load. They are turned so the layers run along the screw, because tightening it pulls the crimp apart in that direction.
+   1. Add a brim for `ball` and `barrel`. They're round, so they barely touch the bed.
 1. Use a poker to bore out the cable hole to clear any stringing
 1. Thread in the grub screw - keep it straight!
 1. Place it on the end of a cleanly cut cable
