@@ -10,7 +10,7 @@
 - **square** - a square
 - **heart** - a classic heart
 - **hex** - a six-sided nut-like shape
-- **bean** - a horizontal oval
+- **bean** - a pinto bean, printed lying on its flat side
 - **drop** - a teardrop with a blunt tip
 - **squircle** - a rounded square with a slight tilt
 
@@ -26,8 +26,8 @@ Every `mon-cheri` should fit typical brake and shifter cables of all sorts.
 
 | Style  | tri      | ball     | barrel   | heart    | square   | hex      | bean     | drop     | squircle |
 |--------|----------|----------|----------|----------|----------|----------|----------|----------|----------|
-| **M3** | 4 mm     | 5 mm     | 5 mm     | 4 mm     | 4 mm     | 4 mm     | 5 mm     | 4 mm     | 4 mm     |
-| **M4** | 5 - 6 mm | 3.5-4 mm | 3.5-4 mm | 5 - 6 mm | 5 - 6 mm | 5 - 6 mm | 3.5-4 mm | 5 - 6 mm | 5 - 6 mm |
+| **M3** | 4 mm     | 5 mm     | 5 mm     | 4 mm     | 4 mm     | 4 mm     | 4 mm     | 4 mm     | 4 mm     |
+| **M4** | 5 - 6 mm | 3.5-4 mm | 3.5-4 mm | 5 - 6 mm | 5 - 6 mm | 5 - 6 mm | 4 mm     | 5 - 6 mm | 5 - 6 mm |
 
 
 ## Instructions

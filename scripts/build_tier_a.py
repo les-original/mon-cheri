@@ -304,39 +304,6 @@ def side_top_pinch(
     return solid, mouth, screw_depth
 
 
-def barrel_pinch(solid, thick, bolt_r, surface_x, surface_y=0.0):
-    """Bean / curved +X entry — no flat-face mouth verify."""
-    solid = outer_fillet(solid, thick)
-    zmid = -thick / 2.0
-    screw_depth = thick - 1.0
-    cable_center = App.Vector(surface_x, surface_y, zmid)
-    dist = abs(surface_x)
-    cable_depth = dist + bolt_r + 0.45
-    if cable_depth + CONE_H > 2 * dist - 1.0:
-        raise RuntimeError("cable breaks out (barrel pinch)")
-    start = cable_center - App.Vector(1, 0, 0) * 0.25
-    solid = solid.cut(Part.makeCylinder(CABLE_R, cable_depth + 0.25, start, App.Vector(-1, 0, 0)))
-    cone_at = cable_center + App.Vector(-1, 0, 0) * cable_depth
-    solid = solid.cut(Part.makeCone(CABLE_R, 0.0, CONE_H, cone_at, App.Vector(-1, 0, 0)))
-    solid = solid.cut(
-        Part.makeCylinder(
-            bolt_r,
-            screw_depth + 0.25,
-            App.Vector(0, 0, 0.25),
-            App.Vector(0, 0, -1),
-        )
-    )
-    solid = lip_fillet_by_center(
-        solid,
-        cable_center,
-        App.Vector(0, 0, 0),
-        bolt_r,
-        zmid,
-        mouth_x_min=surface_x - 1.5,
-    )
-    return solid, cable_center, screw_depth
-
-
 def verify_cable_mouth(solid, zmid, outward, mouth, center_tol=0.3):
     outward = unit(outward)
     full = [
@@ -430,10 +397,6 @@ def squircle_wire(size=12.0, corner_r=3.0, tilt_deg=8.0):
     ]
     wire = Part.Wire(edges)
     return wire
-
-
-def bean_wire(rx=7.0, ry=4.5):
-    return Part.Ellipse(App.Vector(0, 0, 0), rx, ry).toShape()
 
 
 # Main teardrop bulge radius (plan); shoulder blends are tangent arcs of DROP_SHOULDER_R.
@@ -664,16 +627,141 @@ def build_drop(thick, bolt_r):
     )
 
 
+# Pinto bean. Seen along Y it is a kidney outline; the screw enters its convex back (+Z), the
+# cable enters one end (+X). -Y is a flat to print on, so layers run along the screw, not across it.
+BEAN_LENGTH = 14.0
+BEAN_THICK = {1.45: 7.0, 1.9: 8.0}  # along Y, by screw hole radius
+BEAN_HALF_WIDTH = 4.4  # along Z, before the ends droop
+BEAN_DROOP = 0.8  # how far the ends curl down
+BEAN_EYE = 0.8  # depth of the hollow on the belly
+BEAN_EYE_W = 2.6
+BEAN_TAPER = 0.09  # cable end slimmer than the blind end
+BEAN_FLAT = 0.64  # flat size relative to the widest section
+BEAN_WIDEST_Y = -0.4
+BEAN_BORE_Z = -0.2  # hole crossing, leaves room for a 4 mm grub screw above the cable
+BEAN_SCREW_PAST = 1.5  # screw hole depth past the bore axis
+
+
+def bean_body(thick):
+    """Smooth loft of kidney sections stacked along Y, from the print flat to the crown."""
+    n = 36
+    a = BEAN_LENGTH / 2.0
+    outline = []
+    for i in range(n):
+        t = 2 * math.pi * (i + 0.5) / n
+        x, s = a * math.cos(t), math.sin(t)
+        u = x / a
+        z = BEAN_HALF_WIDTH * (1 - BEAN_TAPER * u) * s - BEAN_DROOP * u * u
+        if s < 0:
+            z += BEAN_EYE * math.exp(-((x / BEAN_EYE_W) ** 2)) * min(1.0, -1.5 * s)
+        outline.append((x, z))
+
+    # (y, section size, spine length), all relative to the widest section
+    levels = []
+    rise = BEAN_WIDEST_Y + thick / 2.0
+    for t in (0, 0.2, 0.42, 0.68, 1):  # leaves the bed at about 45 degrees
+        levels.append((-thick / 2.0 + t * rise, BEAN_FLAT + (1 - BEAN_FLAT) * (1 - (1 - t) ** 2), 1.0))
+    for deg in (18, 34, 49, 62, 73, 82, 87):  # domed crown
+        p = math.radians(deg)
+        size = math.cos(p) ** (2 / 2.3)
+        y = BEAN_WIDEST_Y + (thick / 2.0 - BEAN_WIDEST_Y) * math.sin(p) ** (2 / 2.3)
+        levels.append((y, size, size**0.6))
+
+    def spine_z(x):
+        return 0.15 - BEAN_DROOP * (x / a) ** 2
+
+    wires = []
+    for y, size, spine in levels:
+        pts = []
+        for x, z in outline:
+            sx = 0.55 * x
+            pts.append(
+                App.Vector(
+                    sx * spine + (x - sx) * size,
+                    y,
+                    spine_z(sx * spine) + (z - spine_z(sx)) * size,
+                )
+            )
+        c = Part.BSplineCurve()
+        c.interpolate(Points=pts, PeriodicFlag=True, Parameters=[i / n for i in range(n + 1)])
+        wires.append(Part.Wire([c.toShape()]))
+    return Part.makeLoft(wires, True, False)
+
+
+def hole_mouth_edges(solid, radius, axis):
+    """Outermost edges of a hole along +axis. On a curved skin they are not circles."""
+    found = []
+    for face in solid.Faces:
+        surf = face.Surface
+        if type(surf).__name__ != "Cylinder" or abs(surf.Radius - radius) > 0.01:
+            continue
+        if abs(surf.Axis.dot(axis)) < 0.999:
+            continue
+        for e in face.Edges:
+            if type(curve_of(e)).__name__ != "Line":
+                found.append((e.CenterOfMass.dot(axis), e))
+    if not found:
+        raise RuntimeError(f"no hole mouth r={radius}")
+    far = max(d for d, _ in found)
+    return [e for d, e in found if d > far - 0.3]
+
+
 def build_bean(thick, bolt_r):
-    edge = bean_wire(7.0, 4.5)
-    wire = Part.Wire([edge])
-    solid = extrude_profile(wire, thick)
-    return barrel_pinch(solid, thick, bolt_r, 7.0, 0.0)
+    # keep the holes crossing where the other shapes have them
+    zmid = -thick / 2.0
+    solid = bean_body(BEAN_THICK[bolt_r])
+    solid.translate(App.Vector(0, 0, zmid - BEAN_BORE_Z))
+    ex, ez = App.Vector(1, 0, 0), App.Vector(0, 0, 1)
+    cross = App.Vector(0, 0, zmid)
+    blind = bolt_r + 0.45
+    # both cutters start well outside the body so the mouths are open
+    solid = solid.cut(Part.makeCylinder(CABLE_R, BEAN_LENGTH + blind, cross + ex * BEAN_LENGTH, ex * -1))
+    solid = solid.cut(Part.makeCone(CABLE_R, 0.0, CONE_H, cross - ex * blind, ex * -1))
+    solid = solid.cut(Part.makeCylinder(bolt_r, 12.0 + BEAN_SCREW_PAST, cross + ez * 12.0, ez * -1))
+    solid = solid.makeFillet(
+        LIP_R, hole_mouth_edges(solid, CABLE_R, ex) + hole_mouth_edges(solid, bolt_r, ez)
+    )
+    return solid, App.Vector(BEAN_LENGTH / 2.0, 0, zmid), BEAN_SCREW_PAST - zmid
+
+
+def check_bean(solid, bolt_r, cross):
+    if len(solid.Solids) != 1 or not solid.isValid():
+        raise RuntimeError("bean is not one valid solid")
+    rods = (
+        (CABLE_R - 0.005, App.Vector(1, 0, 0)),
+        (bolt_r - 0.005, App.Vector(0, 0, 1)),
+    )
+    for radius, axis in rods:
+        rod = Part.makeCylinder(radius, 20.0, cross, axis)
+        if solid.common(rod).Volume > 1e-4:
+            raise RuntimeError(f"bean hole r={radius} is blocked")
+
+
+def print_pose(shape, style):
+    """Shape as exported to STL. The bean lies on its flat; the rest keep their pose."""
+    if style != "bean":
+        return shape
+    shape = shape.copy()
+    shape.rotate(shape.BoundBox.Center, App.Vector(1, 0, 0), 90)
+    shape.translate(App.Vector(0, 0, -shape.BoundBox.ZMin))
+    return shape
+
+
+def clean_mesh(shape, name):
+    """Finest mesh that passes the topology check (curved lips can self-intersect at some settings)."""
+    for linear, angular in ((0.008, 0.12), (0.01, 0.2), (0.015, 0.2), (0.02, 0.25)):
+        mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=linear, AngularDeflection=angular)
+        try:
+            mesh_topology_check(mesh, name)
+            return mesh
+        except RuntimeError as e:
+            error = e
+            log("mesh retry", linear, angular, e)
+    raise error
 
 
 def mesh_check(solid, name):
-    mesh = MeshPart.meshFromShape(Shape=solid, LinearDeflection=0.008, AngularDeflection=0.12)
-    mesh_topology_check(mesh, name)
+    mesh = clean_mesh(solid, name)
     bb = mesh.BoundBox
     log(name, "mesh", f"{bb.XLength:.2f}x{bb.YLength:.2f}x{bb.ZLength:.2f}", "ymin", round(bb.YMin, 3))
     return mesh
@@ -726,7 +814,10 @@ try:
         for suffix, thick, bolt_r in (("m3", 5.0, 1.45), ("m4", 7.0, 1.9)):
             log("build", style, suffix)
             solid, cable_c, screw_d = fn(thick, bolt_r)
-            check_solid(solid, thick, bolt_r, cable_c, screw_d, style)
+            if style == "bean":
+                check_bean(solid, bolt_r, App.Vector(0, 0, -thick / 2.0))
+            else:
+                check_solid(solid, thick, bolt_r, cable_c, screw_d, style)
             mesh_check(solid, f"{style}-{suffix}")
             shapes[f"{style}-{suffix}"] = solid
 except Exception:
@@ -838,7 +929,7 @@ for style in BUILDERS:
     for suffix in ("m3", "m4"):
         name = f"mon-cheri-{style}-{suffix}.stl"
         feat = doc.getObject(f"{style.capitalize()}Shape_{suffix}")
-        mesh = MeshPart.meshFromShape(Shape=feat.Shape, LinearDeflection=0.008, AngularDeflection=0.12)
+        mesh = clean_mesh(print_pose(feat.Shape, style), f"{style}-{suffix}")
         mesh.write(f"{REPO}/{name}")
         log("wrote", name)
 
